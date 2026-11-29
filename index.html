@@ -23,7 +23,7 @@
   input[type=search]:focus { outline: none; border-color: var(--vurgu); }
   button { font-family: inherit; }
   .ara { font-size: 17px; font-weight: 700; padding: 0 20px; border: 0; border-radius: 12px; background: var(--vurgu); color: #2b2417; }
-  label.gizli { display: block; font-size: 13px; color: var(--silik); margin-top: 8px; }
+  label.sec { display: block; font-size: 13px; color: var(--silik); margin-top: 8px; }
   main { max-width: 720px; margin: 0 auto; padding: 0 16px 40px; }
   .bilgi { color: var(--silik); margin: 14px 0 6px; }
   .uyari { font-size: 13px; color: var(--silik); margin: 4px 0 10px; }
@@ -51,7 +51,8 @@
     <input id="q" type="search" placeholder="Örn: iphone 15" autocomplete="off" required>
     <button class="ara" type="submit">Ara</button>
   </form>
-  <label class="gizli"><input type="checkbox" id="gizli"> Trendyol'u arka planda aç (deneysel)</label>
+  <label class="sec"><input type="checkbox" id="aks" checked> Aksesuarları gizle (kılıf, cam, kablo...)</label>
+  <label class="sec"><input type="checkbox" id="gizli"> Siteleri arka planda aç (deneysel)</label>
 </header>
 <main>
   <div id="bilgi" class="bilgi"></div>
@@ -68,8 +69,7 @@
 </main>
 
 <script>
-  // Hepsiburada, Koçtaş ve D&R için Vercel'deki Pinti sunucusu kullanılıyor.
-  // Adresin farklıysa buraya yaz:
+  // D&R için Vercel'deki Pinti sunucusu kullanılıyor. Adresin farklıysa buraya yaz:
   const VERCEL = "https://pintiv2.vercel.app";
 
   const UA = "Mozilla/5.0 (Linux; Android 10; SM-A305F) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36";
@@ -77,7 +77,7 @@
   const kes = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const fiyatYaz = (n) => n.toLocaleString("tr-TR", { maximumFractionDigits: 2 }) + " TL";
 
-  // ---------- Alaka süzgeci ----------
+  // ---------- Alaka ve aksesuar süzgeci ----------
   function norm(t) {
     return String(t).replace(/İ/g, "i").replace(/I/g, "i").toLowerCase()
       .replace(/ı/g, "i").replace(/ö/g, "o").replace(/ü/g, "u").replace(/ş/g, "s").replace(/ç/g, "c").replace(/ğ/g, "g");
@@ -87,25 +87,28 @@
     const b = norm(ad);
     return kelimeler.filter((k) => b.includes(k)).length >= Math.ceil(kelimeler.length * 0.75);
   }
+  const AKSESUAR = /kilif|koruyucu|temperli|tamperli|\bcam\b|kablo|adaptor|\bkapak\b|\baski\b|tutucu/;
 
-  // ---------- Kaynak 1: Vercel (Hepsiburada + Koçtaş + D&R) ----------
+  // ---------- Kaynak: Vercel (şimdilik sadece D&R) ----------
   async function vercelAra(q) {
     const r = await zamanAsimi(fetch(VERCEL + "/api/ara?q=" + encodeURIComponent(q)), 30000);
     const v = await r.json();
     if (!v.urunler) throw new Error(v.hata || "cevap yok");
-    return { urunler: v.urunler, notlar: v.hatalar || [] };
+    return { urunler: v.urunler.filter((u) => u.site === "D&R") };
   }
 
-  // ---------- Kaynak 2: Trendyol (uygulama içi gerçek tarayıcı) ----------
-  // Aşağıdaki iki fonksiyon Trendyol sayfasının İÇİNDE çalışır. Cevap küçük tutulur, parça parça alınır.
-  function sayfaOzet() {
+  // ---------- Kaynaklar: telefondaki gerçek tarayıcı penceresi (Trendyol, Hepsiburada, Koçtaş) ----------
+  // Aşağıdaki fonksiyonlar ilgili sitenin sayfasının İÇİNDE çalışır. Cevap küçük tutulur, 10'arlık parçalar alınır.
+  // Her parça: [ad, fiyat, bağlantı, resim]
+
+  function tyOzet() {
     try {
       var p = window["__single-search-result__PROPS"];
       var n = (p && p.data && p.data.products && p.data.products.length) || 0;
       return JSON.stringify({ b: document.title, v: !!p, n: n });
     } catch (e) { return JSON.stringify({ h: String(e) }); }
   }
-  function sayfaParca(bas, adet) {
+  function tyParca(bas, adet) {
     try {
       var p = window["__single-search-result__PROPS"];
       var ham = (p && p.data && p.data.products) || [];
@@ -122,30 +125,106 @@
         var marka = typeof x.brand === "string" ? x.brand : ((x.brand && x.brand.name) || "");
         var ad = (x.name || "").trim();
         if (marka && ad.toLowerCase().indexOf(marka.toLowerCase()) !== 0) ad = marka + " " + ad;
-        var link = x.url ? (/^https?:/.test(x.url) ? x.url : "https://www.trendyol.com" + x.url) : "";
-        var resim = x.image || (x.images && x.images[0]) || "";
-        cikti.push([ad, sayi(f), link, resim]);
+        cikti.push([ad, sayi(f), x.url || "", x.image || (x.images && x.images[0]) || ""]);
       }
       return JSON.stringify(cikti);
-    } catch (e) { return JSON.stringify([]); }
+    } catch (e) { return "[]"; }
   }
-  const KOD_OZET = "(" + sayfaOzet.toString() + ")()";
-  const kodParca = (bas, adet) => "(" + sayfaParca.toString() + ")(" + bas + "," + adet + ")";
 
-  function trendyolAra(q, gizli) {
+  function hbOzet() {
+    try {
+      var l = document.querySelectorAll('h2[aria-label^="Sepete ekle, fiyat:"]');
+      return JSON.stringify({ b: document.title, v: l.length > 0, n: l.length });
+    } catch (e) { return JSON.stringify({ h: String(e) }); }
+  }
+  function hbParca(bas, adet) {
+    try {
+      var l = document.querySelectorAll('h2[aria-label^="Sepete ekle, fiyat:"]');
+      var cikti = [];
+      for (var i = bas; i < l.length && i < bas + adet; i++) {
+        var h = l[i];
+        var m = (h.getAttribute("aria-label") || "").match(/^Sepete ekle, fiyat: ([\d.,]+) TL, ([\s\S]*)$/);
+        if (!m) continue;
+        var f = parseFloat(m[1].replace(/\./g, "").replace(",", "."));
+        var a = h.querySelector("a");
+        var link = a ? (a.getAttribute("href") || "") : "";
+        var resim = "";
+        var el = h;
+        for (var k = 0; k < 8; k++) {
+          el = el.parentElement;
+          if (!el) break;
+          var im = el.querySelector("img");
+          if (im) {
+            var s = im.getAttribute("src") || im.getAttribute("data-src") || "";
+            if (s && s.indexOf("data:") !== 0) { resim = s; break; }
+          }
+        }
+        cikti.push([m[2], isFinite(f) ? f : null, link, resim]);
+      }
+      return JSON.stringify(cikti);
+    } catch (e) { return "[]"; }
+  }
+
+  function ktOzet() {
+    try {
+      var l = document.querySelectorAll(".plp-item-name");
+      return JSON.stringify({ b: document.title, v: l.length > 0, n: l.length });
+    } catch (e) { return JSON.stringify({ h: String(e) }); }
+  }
+  function ktParca(bas, adet) {
+    try {
+      var l = document.querySelectorAll(".plp-item-name");
+      var cikti = [];
+      for (var i = bas; i < l.length && i < bas + adet; i++) {
+        var h = l[i];
+        var ad = (h.innerText || "").replace(/\s+/g, " ").trim();
+        var kok = h, fe = null;
+        for (var k = 0; k < 8; k++) {
+          kok = kok.parentElement;
+          if (!kok) break;
+          fe = kok.querySelector(".prd-price-last");
+          if (fe) break;
+        }
+        if (!fe) continue;
+        var m = (fe.innerText || "").replace(/\s+/g, " ").match(/([\d.,]+)\s?TL/);
+        if (!m) continue;
+        var f = parseFloat(m[1].replace(/\./g, "").replace(",", "."));
+        var a = kok.querySelector('a[href*="/p/"]') || kok.querySelector("a[href]");
+        var im = kok.querySelector("img");
+        var resim = "";
+        if (im) {
+          var s = im.getAttribute("src") || im.getAttribute("data-src") || "";
+          if (s && s.indexOf("data:") !== 0) resim = s;
+        }
+        cikti.push([ad, isFinite(f) ? f : null, a ? (a.getAttribute("href") || "") : "", resim]);
+      }
+      return JSON.stringify(cikti);
+    } catch (e) { return "[]"; }
+  }
+
+  const TARAYICI_SITELERI = [
+    { site: "Trendyol", kok: "https://www.trendyol.com", url: (q) => "https://www.trendyol.com/sr?q=" + encodeURIComponent(q), ozet: tyOzet, parca: tyParca },
+    { site: "Hepsiburada", kok: "https://www.hepsiburada.com", url: (q) => "https://www.hepsiburada.com/ara?q=" + encodeURIComponent(q), ozet: hbOzet, parca: hbParca },
+    { site: "Koçtaş", kok: "https://www.koctas.com.tr", url: (q) => "https://www.koctas.com.tr/search?q=" + encodeURIComponent(q), ozet: ktOzet, parca: ktParca },
+  ];
+  const ENGEL = /just a moment|attention required|güvenlik|access denied|captcha|robot/i;
+
+  function sayfadanOku(s, q, gizli) {
     return new Promise((resolve, reject) => {
       if (!(window.cordova && window.cordova.InAppBrowser)) return reject(new Error("uygulama içinde değil"));
+      const KOD_OZET = "(" + s.ozet.toString() + ")()";
+      const kodParca = (bas, adet) => "(" + s.parca.toString() + ")(" + bas + "," + adet + ")";
       const olay = { loadstart: 0, loadstop: 0, loaderror: 0, tik: 0, ozetCevap: 0, parcaCevap: 0, hata: "" };
       let ref;
       try {
-        ref = window.cordova.InAppBrowser.open("https://www.trendyol.com/sr?q=" + encodeURIComponent(q), "_blank", gizli ? "location=no,hidden=yes" : "location=no,hidden=no");
+        ref = window.cordova.InAppBrowser.open(s.url(q), "_blank", gizli ? "location=no,hidden=yes" : "location=no,hidden=no");
       } catch (e) { return reject(new Error("pencere açılamadı: " + e)); }
       let bitti = false, okuyor = false, okumaBas = 0, sonDurum = "hiç cevap gelmedi";
-      let zamanlayici = null, toplam = 0;
+      let zamanlayici = null, toplam = 0, sira = 0;
       const toplanan = [];
       const ozet = () => "olaylar " + JSON.stringify(olay) + ", son: " + sonDurum;
       const bitir = (f) => { if (bitti) return; bitti = true; clearInterval(zamanlayici); try { ref.close(); } catch (e) {} f(); };
-      setTimeout(() => bitir(() => reject(new Error("zaman aşımı (" + ozet() + ")"))), 130000);
+      setTimeout(() => bitir(() => reject(new Error("zaman aşımı (" + ozet() + ")"))), 100000);
 
       const calistir = (kod, geri) => {
         okuyor = true; okumaBas = Date.now(); olay.tik++;
@@ -154,17 +233,28 @@
         } catch (e) { okuyor = false; olay.hata = String(e).slice(0, 60); }
       };
 
+      const tamLink = (l) => {
+        if (!l) return "";
+        if (/^https?:/.test(l)) return l;
+        return s.kok + (l.charAt(0) === "/" ? "" : "/") + l;
+      };
+
       const parcaIste = () => {
         if (bitti) return;
-        calistir(kodParca(toplanan.length, 10), (metin) => {
+        calistir(kodParca(sira, 10), (metin) => {
           olay.parcaCevap++;
           let dizi = [];
           try { dizi = JSON.parse(metin); } catch (e) { dizi = []; }
           dizi.forEach((d) => {
-            if (d[0] && d[1] !== null) toplanan.push({ site: "Trendyol", ad: d[0], fiyat: d[1], fiyatMetin: fiyatYaz(d[1]), link: d[2] || ("https://www.trendyol.com/sr?q=" + encodeURIComponent(d[0])), resim: d[3] || null });
+            if (d[0] && d[1] !== null && d[1] !== undefined) {
+              let resim = d[3] || null;
+              if (resim && resim.indexOf("//") === 0) resim = "https:" + resim;
+              toplanan.push({ site: s.site, ad: d[0], fiyat: d[1], fiyatMetin: fiyatYaz(d[1]), link: tamLink(d[2]) || (s.kok + "/"), resim: resim });
+            }
           });
-          sonDurum = "ürün " + toplanan.length + "/" + toplam;
-          if (!dizi.length || toplanan.length >= toplam) return bitir(() => resolve({ urunler: toplanan }));
+          sira += 10;
+          sonDurum = "ürün " + toplanan.length + " (sıra " + sira + "/" + toplam + ")";
+          if (sira >= toplam) return bitir(() => resolve({ urunler: toplanan }));
           parcaIste();
         });
       };
@@ -177,11 +267,11 @@
           olay.ozetCevap++;
           let o = {};
           try { o = JSON.parse(metin); } catch (e) { o = {}; }
-          const engel = /just a moment|attention required/i.test(o.b || "");
+          const engel = ENGEL.test(o.b || "");
           sonDurum = 'başlık "' + (o.b || "?") + '", veri ' + (o.v ? "var" : "yok") + ", ürün " + (o.n || 0) + (o.h ? ", hata " + o.h : "");
           if (engel) return;
           if (o.n > 0 && toplam === 0) { toplam = o.n; return parcaIste(); }
-          if (o.v && olay.ozetCevap >= 3) return bitir(() => resolve({ urunler: [] }));
+          if (olay.ozetCevap >= 4) return bitir(() => resolve({ urunler: [] }));
         });
       };
 
@@ -200,10 +290,17 @@
   const liste = document.getElementById("liste");
   const cipler = document.getElementById("cipler");
   const uyari = document.getElementById("uyari");
-  let hepsi = [], secili = "Tümü", notlar = [], bekleyen = 0, sonSorgu = 0;
+  const aksKutu = document.getElementById("aks");
+  let hepsi = [], secili = "Tümü", notlar = [], bekleyen = 0, sonSorgu = 0, aramaAksesuar = false;
 
   function ciz() {
-    const goster = secili === "Tümü" ? hepsi : hepsi.filter((u) => u.site === secili);
+    let goster = secili === "Tümü" ? hepsi : hepsi.filter((u) => u.site === secili);
+    let gizlenen = 0;
+    if (aksKutu.checked && !aramaAksesuar) {
+      const temiz = goster.filter((u) => !AKSESUAR.test(norm(u.ad)));
+      gizlenen = goster.length - temiz.length;
+      goster = temiz;
+    }
     liste.innerHTML = goster.map((u, i) => `
       <a class="kart ${i === 0 ? "ilk" : ""}" href="${kes(u.link)}" data-link="${kes(u.link)}">
         ${u.resim ? `<img class="resim" src="${kes(u.resim)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : `<div class="resim">📦</div>`}
@@ -215,10 +312,11 @@
       </a>`).join("");
     cipler.innerHTML = ["Tümü", ...new Set(hepsi.map((u) => u.site))]
       .map((s) => `<button type="button" class="cip ${s === secili ? "aktif" : ""}" data-site="${kes(s)}">${kes(s)}</button>`).join("");
-    bilgi.textContent = (bekleyen ? "Aranıyor... " : "") + hepsi.length + " ürün bulundu, en ucuzdan pahalıya:";
+    bilgi.textContent = (bekleyen ? "Aranıyor (" + bekleyen + " kaynak bekleniyor)... " : "") + goster.length + " ürün bulundu, en ucuzdan pahalıya" + (gizlenen ? " (" + gizlenen + " aksesuar gizlendi)" : "") + ":";
     uyari.textContent = notlar.length ? "Not: " + notlar.join(" | ") : "";
   }
 
+  aksKutu.addEventListener("change", ciz);
   cipler.addEventListener("click", (e) => { const s = e.target.dataset && e.target.dataset.site; if (s) { secili = s; ciz(); } });
   liste.addEventListener("click", (e) => {
     const a = e.target.closest("a[data-link]");
@@ -235,7 +333,9 @@
     if (!q) return;
     const sorgu = ++sonSorgu;
     const kelimeler = norm(q).split(/[^a-z0-9]+/).filter((k) => k.length >= 2);
-    hepsi = []; notlar = []; secili = "Tümü"; bekleyen = 2;
+    aramaAksesuar = AKSESUAR.test(norm(q));
+    const gizli = document.getElementById("gizli").checked;
+    hepsi = []; notlar = []; secili = "Tümü"; bekleyen = 1 + TARAYICI_SITELERI.length;
     liste.innerHTML = ""; cipler.innerHTML = "";
     bilgi.textContent = "Aranıyor...";
 
@@ -243,14 +343,19 @@
       if (sorgu !== sonSorgu) return;
       const uygun = s.urunler.filter((u) => alakaliMi(u.ad, kelimeler));
       hepsi = hepsi.concat(uygun).sort((a, b) => a.fiyat - b.fiyat);
-      (s.notlar || []).forEach((n) => notlar.push(n));
       if (!uygun.length) notlar.push(kaynakAdi + ": eşleşen ürün yok (" + s.urunler.length + " üründen hiçbiri aramaya uymadı)");
       else if (uygun.length < s.urunler.length) notlar.push(kaynakAdi + ": " + s.urunler.length + " üründen " + uygun.length + " tanesi aramaya uydu");
     }).catch((err) => { if (sorgu === sonSorgu) notlar.push(kaynakAdi + ": " + (err.message || err)); })
       .finally(() => { if (sorgu === sonSorgu) { bekleyen--; ciz(); } });
 
-    ekle("Vercel siteleri", vercelAra(q));
-    ekle("Trendyol", trendyolAra(q, document.getElementById("gizli").checked));
+    ekle("D&R", vercelAra(q));
+    // Tarayıcı pencereleri aynı anda açılamaz, sırayla açılır
+    (async () => {
+      for (const s of TARAYICI_SITELERI) {
+        if (sorgu !== sonSorgu) break;
+        await ekle(s.site, sayfadanOku(s, q, gizli));
+      }
+    })();
   });
 
   // ---------- Geliştirici: diğer siteler için röntgen ----------
