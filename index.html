@@ -97,90 +97,100 @@
   }
 
   // ---------- Kaynak 2: Trendyol (uygulama içi gerçek tarayıcı) ----------
-  // Bu fonksiyon Trendyol sayfasının İÇİNDE çalışır.
-  function sayfaOku() {
+  // Aşağıdaki iki fonksiyon Trendyol sayfasının İÇİNDE çalışır. Cevap küçük tutulur, parça parça alınır.
+  function sayfaOzet() {
+    try {
+      var p = window["__single-search-result__PROPS"];
+      var n = (p && p.data && p.data.products && p.data.products.length) || 0;
+      return JSON.stringify({ b: document.title, v: !!p, n: n });
+    } catch (e) { return JSON.stringify({ h: String(e) }); }
+  }
+  function sayfaParca(bas, adet) {
     try {
       var p = window["__single-search-result__PROPS"];
       var ham = (p && p.data && p.data.products) || [];
-      var out = [];
+      var cikti = [];
       function sayi(v) {
         if (v === null || v === undefined) return null;
         if (typeof v === "number") return v;
         var n = parseFloat(String(v).replace(/\./g, "").replace(",", "."));
         return isFinite(n) ? n : null;
       }
-      for (var i = 0; i < ham.length; i++) {
+      for (var i = bas; i < ham.length && i < bas + adet; i++) {
         var x = ham[i], pr = x.price || {};
         var f = pr.sellingPrice != null ? pr.sellingPrice : (pr.discountedPrice != null ? pr.discountedPrice : (pr.originalPrice != null ? pr.originalPrice : pr.buyingPrice));
-        var fiyat = sayi(f);
         var marka = typeof x.brand === "string" ? x.brand : ((x.brand && x.brand.name) || "");
         var ad = (x.name || "").trim();
         if (marka && ad.toLowerCase().indexOf(marka.toLowerCase()) !== 0) ad = marka + " " + ad;
-        var link = x.url ? (/^https?:/.test(x.url) ? x.url : "https://www.trendyol.com" + x.url) : "https://www.trendyol.com/sr?q=" + encodeURIComponent(ad);
-        var resim = x.image || (x.images && x.images[0]) || null;
-        if (ad && fiyat !== null) out.push({ ad: ad, fiyat: fiyat, link: link, resim: resim });
+        var link = x.url ? (/^https?:/.test(x.url) ? x.url : "https://www.trendyol.com" + x.url) : "";
+        var resim = x.image || (x.images && x.images[0]) || "";
+        cikti.push([ad, sayi(f), link, resim]);
       }
-      var kaynak = "json";
-      if (!out.length) {
-        kaynak = "dom";
-        var gor = {}, a = document.querySelectorAll('a[href*="-p-"]');
-        for (var j = 0; j < a.length; j++) {
-          var h = a[j].getAttribute("href");
-          if (!h || gor[h]) continue;
-          gor[h] = 1;
-          var t = (a[j].innerText || "").replace(/\s+/g, " ").trim();
-          var m = t.match(/\d{1,3}(?:\.\d{3})*(?:,\d{1,2})?\s?TL/g);
-          if (!m) continue;
-          var f2 = sayi(m[m.length - 1].replace(/\s?TL/, ""));
-          var ad2 = t.split(m[0])[0].trim().slice(0, 140);
-          var img = a[j].querySelector("img");
-          if (ad2 && f2 !== null) out.push({ ad: ad2, fiyat: f2, link: /^https?:/.test(h) ? h : "https://www.trendyol.com" + h, resim: img ? (img.getAttribute("src") || img.getAttribute("data-src")) : null });
-        }
-      }
-      return JSON.stringify({
-        baslik: document.title, veriVar: !!p, kaynak: kaynak, hamSayisi: ham.length, urunler: out,
-        anahtarlar: ham[0] ? Object.keys(ham[0]).slice(0, 40) : []
-      });
-    } catch (e) { return JSON.stringify({ hata: String(e) }); }
+      return JSON.stringify(cikti);
+    } catch (e) { return JSON.stringify([]); }
   }
-  const SAYFA_KODU = "(" + sayfaOku.toString() + ")()";
+  const KOD_OZET = "(" + sayfaOzet.toString() + ")()";
+  const kodParca = (bas, adet) => "(" + sayfaParca.toString() + ")(" + bas + "," + adet + ")";
 
   function trendyolAra(q, gizli) {
     return new Promise((resolve, reject) => {
       if (!(window.cordova && window.cordova.InAppBrowser)) return reject(new Error("uygulama içinde değil"));
-      const olay = { loadstart: 0, loadstop: 0, loaderror: 0, tik: 0, cevap: 0, hata: "" };
+      const olay = { loadstart: 0, loadstop: 0, loaderror: 0, tik: 0, ozetCevap: 0, parcaCevap: 0, hata: "" };
       let ref;
       try {
         ref = window.cordova.InAppBrowser.open("https://www.trendyol.com/sr?q=" + encodeURIComponent(q), "_blank", gizli ? "location=no,hidden=yes" : "location=no,hidden=no");
       } catch (e) { return reject(new Error("pencere açılamadı: " + e)); }
       let bitti = false, okuyor = false, okumaBas = 0, sonDurum = "hiç cevap gelmedi";
-      let zamanlayici = null;
+      let zamanlayici = null, toplam = 0;
+      const toplanan = [];
       const ozet = () => "olaylar " + JSON.stringify(olay) + ", son: " + sonDurum;
       const bitir = (f) => { if (bitti) return; bitti = true; clearInterval(zamanlayici); try { ref.close(); } catch (e) {} f(); };
       setTimeout(() => bitir(() => reject(new Error("zaman aşımı (" + ozet() + ")"))), 130000);
 
+      const calistir = (kod, geri) => {
+        okuyor = true; okumaBas = Date.now(); olay.tik++;
+        try {
+          ref.executeScript({ code: kod }, (sonuc) => { okuyor = false; geri(sonuc && sonuc[0]); });
+        } catch (e) { okuyor = false; olay.hata = String(e).slice(0, 60); }
+      };
+
+      const parcaIste = () => {
+        if (bitti) return;
+        calistir(kodParca(toplanan.length, 10), (metin) => {
+          olay.parcaCevap++;
+          let dizi = [];
+          try { dizi = JSON.parse(metin); } catch (e) { dizi = []; }
+          dizi.forEach((d) => {
+            if (d[0] && d[1] !== null) toplanan.push({ site: "Trendyol", ad: d[0], fiyat: d[1], fiyatMetin: fiyatYaz(d[1]), link: d[2] || ("https://www.trendyol.com/sr?q=" + encodeURIComponent(d[0])), resim: d[3] || null });
+          });
+          sonDurum = "ürün " + toplanan.length + "/" + toplam;
+          if (!dizi.length || toplanan.length >= toplam) return bitir(() => resolve({ urunler: toplanan }));
+          parcaIste();
+        });
+      };
+
       const tik = () => {
         if (bitti) return;
         if (okuyor && Date.now() - okumaBas < 8000) return;
-        okuyor = true; okumaBas = Date.now(); olay.tik++;
-        try {
-          ref.executeScript({ code: SAYFA_KODU }, (sonuc) => {
-            okuyor = false; olay.cevap++;
-            let o = {};
-            try { o = JSON.parse(sonuc && sonuc[0]); } catch (e) { o = {}; }
-            const engel = /just a moment|attention required/i.test(o.baslik || "");
-            sonDurum = 'başlık "' + (o.baslik || "?") + '", veri ' + (o.veriVar ? "var" : "yok") + ", ürün " + ((o.urunler && o.urunler.length) || 0) + (o.hata ? ", hata " + o.hata : "");
-            if (!engel && o.urunler && o.urunler.length) return bitir(() => resolve({ urunler: o.urunler.map((u) => ({ ...u, site: "Trendyol", fiyatMetin: fiyatYaz(u.fiyat) })) }));
-            if (!engel && o.veriVar && olay.cevap >= 3) return bitir(() => resolve({ urunler: [] }));
-          });
-        } catch (e) { okuyor = false; olay.hata = String(e).slice(0, 60); }
+        if (toplam > 0) return;
+        calistir(KOD_OZET, (metin) => {
+          olay.ozetCevap++;
+          let o = {};
+          try { o = JSON.parse(metin); } catch (e) { o = {}; }
+          const engel = /just a moment|attention required/i.test(o.b || "");
+          sonDurum = 'başlık "' + (o.b || "?") + '", veri ' + (o.v ? "var" : "yok") + ", ürün " + (o.n || 0) + (o.h ? ", hata " + o.h : "");
+          if (engel) return;
+          if (o.n > 0 && toplam === 0) { toplam = o.n; return parcaIste(); }
+          if (o.v && olay.ozetCevap >= 3) return bitir(() => resolve({ urunler: [] }));
+        });
       };
+
       ref.addEventListener("loadstart", () => { olay.loadstart++; });
-      ref.addEventListener("loadstop", () => { olay.loadstop++; });
+      ref.addEventListener("loadstop", () => { olay.loadstop++; if (!zamanlayici) zamanlayici = setInterval(tik, 3500); });
       ref.addEventListener("loaderror", (e) => { olay.loaderror++; olay.hata = String((e && e.message) || "yüklenemedi").slice(0, 60); });
       ref.addEventListener("exit", () => bitir(() => reject(new Error("pencere kapandı (" + ozet() + ")"))));
-      // Sayfa olaylarını beklemeden, açılışın hemen ardından düzenli aralıkla okumayı dener
-      zamanlayici = setInterval(tik, 3500);
+      // Sayfa "yüklendi" sinyali hiç gelmezse 20 sn sonra yine de okumayı dener
+      setTimeout(() => { if (!zamanlayici && !bitti) zamanlayici = setInterval(tik, 3500); }, 20000);
     });
   }
 
